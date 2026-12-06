@@ -1,0 +1,25 @@
+# Core
+python-dotenv==1.0.1
+requests==2.32.3
+tenacity==8.3.0
+
+# Binance
+python-binance==1.0.19
+
+# Web3 / On-chain
+web3==6.20.0
+
+# API
+fastapi==0.142.2
+uvicorn[standard]==0.54.0
+
+# DB (SQLite natif, DuckDB optionnel)
+duckdb==0.10.3  # optionnel pour migration
+
+# Tests
+pytest==8.2.2
+pytest-mock==3.14.0
+responses==0.25.3  # mock HTTP
+
+# Dev
+ruff==0.4.10

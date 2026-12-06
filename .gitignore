@@ -1,0 +1,19 @@
+.env
+data/
+.claude/
+*.db
+*.db-shm
+*.db-wal
+__pycache__/
+*.pyc
+.venv*/
+node_modules/
+frontend/dist/
+.pytest_cache/
+.ruff_cache/
+
+# Démo : la base et les versements hors base sont générés (demo/make_demo_db.py build)
+demo/manual_deposits.json
+
+# Dernier commit privé publié (scripts/publish_public.py)
+.publish_state
