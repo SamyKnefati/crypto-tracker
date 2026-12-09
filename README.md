@@ -4,19 +4,23 @@ A personal crypto ledger that pulls every transaction I have made across central
 
 It covers Binance, Ethereum, Polygon, Gnosis Chain, BNB Chain and Bitcoin, with DeFi positions on Aave, Pendle, RealT and others, and it reconciles to the cent with my own spreadsheet of bank transfers.
 
-![Portfolio tab, demo data](docs/screenshots/patrimoine.png)
+![Overview tab, demo data](docs/screenshots/overview.png)
 
-> Screenshots use the bundled **demo database**: a fictional investor on real market prices. The UI is in French (my working language for this tool).
+> Screenshots use the bundled **demo database**: a fictional investor on real market prices. The UI is in English, with a French switch in the header (or `?lang=fr` in the URL).
 
 ## What it does
 
 | Tab | What you get |
 |---|---|
-| **Patrimoine** (portfolio) | Net worth across every chain and protocol, in USD and EUR. Total money deposited vs. real value, annualised return (XIRR), and a counterfactual: *same deposits, same dates, all in BTC or all in an S&P 500 ETF*, as a table and a daily chart since 2021. |
-| **BTC** | Holdings (native, wrapped, lent on Aave), average cost per BTC from every purchase path (exchange trades, bridges, on-chain swaps), each purchase plotted on the daily BTC/EUR price. |
-| **Short EUR** | A leveraged EUR short on Aave Gnosis (yield-bearing sDAI collateral, EURe debt): P&L, breakeven EUR/USD, XIRR, carry spread and an interactive EUR/USD slider. All rates are read on-chain. |
-| **Risque** (risk) | Liquidation price of every loan, with a BTC scenario slider, 24 h change by asset, Pendle PT maturities and implied yields. Checked on demand: no Zerion call, about 5 s. |
-| **Annotations** | A queue of transactions that the pipeline can't classify on its own, with a note per transaction. |
+| **Overview** | Net worth in EUR and USD, gain or loss against the money deposited, annualised return (XIRR), loan health with liquidation prices, and a counterfactual: *same deposits, same dates, all in BTC or all in an S&P 500 ETF*, as a table and a daily chart since 2021. |
+| **BTC** | Holdings (native, wrapped, lent on Aave), average cost per BTC from every purchase path (exchange trades, bridges, on-chain swaps), each purchase plotted on the daily BTC/EUR price, the last 10 purchases. |
+| **Positions & risk** | Every position by protocol and chain, liquidation price of every loan with a BTC scenario slider, 24 h change by asset, Pendle PT maturities with the price paid, unrealised gain and implied yield. |
+| **EUR short** | A leveraged EUR short on Aave Gnosis (yield-bearing sDAI collateral, EURe debt): P&L, breakeven EUR/USD, XIRR, carry spread and an interactive EUR/USD slider. All rates are read on-chain. |
+| **Transactions** | Every transaction with filters, plus a queue of the ones the pipeline can't classify on its own, with a note per transaction. |
+
+One **Refresh** button in the header runs the sync in the background: a quick pass (positions, prices, health) or every step, chosen automatically from the age of the last full run, with progress per step.
+
+Screenshots: [overview](docs/screenshots/overview.png) · [BTC](docs/screenshots/btc.png) · [positions & risk](docs/screenshots/positions.png) · [EUR short](docs/screenshots/eur-short.png) · [transactions](docs/screenshots/transactions.png)
 
 ## Engineering highlights
 
@@ -61,7 +65,7 @@ VITE_API_URL=http://localhost:8001 VITE_DEMO=1 npm run dev -- --port 5174
 # open http://localhost:5174/crypto-tracker/
 ```
 
-In demo mode, the buttons that call live APIs are disabled.
+In demo mode, the Refresh button is disabled: it would call live APIs.
 
 ## Run it on your own wallets
 
@@ -75,7 +79,7 @@ Copy `.env.example` to `.env`, then fill in your wallet addresses and API keys: 
 ## Tests
 
 ```bash
-.venv/bin/pytest            # 57 tests, every external API mocked
+.venv/bin/pytest            # 61 tests, every external API mocked
 ```
 
 ## Stack
@@ -86,7 +90,7 @@ Python 3.11 (requests, tenacity, web3/eth-abi), SQLite, FastAPI, React + Vite. C
 
 ```
 ingestion/   one module per source (onchain, bitcoin, binance, portfolio, fx, aave, bridge)
-api/         FastAPI, read endpoints + on-demand refresh/check
+api/         FastAPI, read endpoints + background refresh
 frontend/    React dashboard
 db/          schema.sql (source of truth) + init
 demo/        demo database generator + public market data (CSV)

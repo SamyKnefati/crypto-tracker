@@ -270,6 +270,9 @@ class Builder:
                                           ("gnosis", 0.875, short["sdai"] * sdai_px, debt_eure * usd)]:
                 self.c.execute("INSERT INTO lending_health VALUES (?, ?, 'Aave V3', ?, ?, ?, ?)",
                                (snap, ME, chain, coll, debt, lt * coll / debt))
+        # Dernière synchro complète à la dernière photo : l'en-tête affiche la fraîcheur des transactions
+        self.c.execute("INSERT OR IGNORE INTO sync_runs(scope, started_at, finished_at) VALUES ('full', ?, ?)",
+                       (snap, self.at(SNAPSHOTS[-1], 7, 15).isoformat()))
 
 
 def build() -> None:

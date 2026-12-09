@@ -176,7 +176,7 @@ Cela évite d'écraser les données de swap tout en capturant les montants EURe/
 ### Short EUR (Aave V3 Gnosis, déc. 2026)
 
 - Onglet « Short EUR » : collatéral sDAI, dette EURe. `ingestion/aave/eur_short.py`,
-  étape `eur-short` de `sync.py`, `/stats/eur-short` (+ `/refresh`, `/history`)
+  étape `eur-short` de `sync.py`, `/stats/eur-short` (+ `/history`)
 - Flux décodés depuis les appels directs au pool (supply, withdraw, borrow, repay)
 - Taux **lus on-chain** : prix du sDAI (`convertToAssets`) et indice de dette EURe
   (`getReserveNormalizedVariableDebt`), rangés dans `fx_rates` (`sDAI→USD`, `EURe-debt-index`). Les quantités
@@ -185,12 +185,24 @@ Cela évite d'écraser les données de swap tout en capturant les montants EURe/
 
 ### Onglet Risque (déc. 2026)
 
-- `ingestion/portfolio/risk.py`, `/stats/risk` et bouton « Vérifier » (`POST /stats/risk/check`) :
+- `ingestion/portfolio/risk.py`, `/stats/risk`, rafraîchi par le bouton « Actualiser » (étape `risque`) :
   facteurs de santé on-chain, cours 24 h Binance (marché public, cache `data/market_cache.json`), indices du
   short EUR. Pas d'appel Zerion. **Aucune vérification programmée** : choix de l'utilisateur, bouton seulement
+- PT Pendle : gain mesuré depuis le **prix payé** (`pt_cost_basis`, reconstruit depuis `swaps` : stable donné = 1 $, PT échu donné = 1 $ au pair, roll anticipé = son propre coût moyen), pas depuis le cours du jour
 - Prix de liquidation : seuil moyen LT = HF × dette / garantie, supposé constant quand un seul actif bouge
 - Un jeton de spam qui reprend un symbole (« TAO » sur Polygon, 0 $) n'hérite pas du cours Binance du vrai :
   ticker ignoré si son prix s'écarte de plus de ×2 de celui de Zerion
+
+### Bouton « Actualiser » unique (déc. 2026)
+
+- Un seul bouton dans l'en-tête remplace les boutons par onglet : `POST /refresh?scope=auto|quick|full`,
+  `GET /refresh/status` (`api/refresh.py`). Synchro dans un thread, une seule à la fois (409 sinon), 403 sur la base démo
+- `quick` = photo du patrimoine, short EUR, risque, cours BTC ; `full` = toutes les étapes de `sync.py` + risque ;
+  `auto` = `full` si la dernière synchro complète a plus de 12 h
+- Table `sync_runs` (portée, début, fin, échecs) : `sync_state.updated_at` ne bouge que s'il y a de nouvelles
+  transactions, il ne disait donc pas quand la dernière synchro avait tourné
+- Interface en anglais par défaut, français via `?lang=fr` (pas de localStorage) ; textes dans `frontend/src/i18n.js`,
+  clé = texte français
 
 ### Total versé face à la valeur (déc. 2026)
 

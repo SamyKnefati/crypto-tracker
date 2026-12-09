@@ -66,6 +66,42 @@ def ticker_of(asset: str) -> str | None:
     return f"{asset.upper()}USDT"
 
 
+def pt_cost_basis(conn: sqlite3.Connection) -> dict[str, tuple[float, float]]:
+    """PT → (quantité, coût en $) d'après les swaps, au prix payé le jour de chaque achat.
+
+    Ce qu'on a donné est valorisé : stable = 1 $ ; PT échu à la date du swap = 1 $ (rachat au pair) ;
+    PT pas encore échu (roll anticipé) = son propre coût moyen, faute d'historique de prix.
+    Une vente ou un roll sort la quantité au coût moyen.
+    """
+    book: dict[str, list[float]] = {}  # PT → [quantité, coût $]
+    for day, given, given_qty, got, got_qty in conn.execute(
+        """SELECT substr(t.timestamp_utc, 1, 10), s.token_in_symbol, s.amount_in_decimal,
+                  s.token_out_symbol, s.amount_out_decimal
+           FROM swaps s JOIN transactions t ON t.id = s.tx_id
+           WHERE s.token_in_symbol LIKE 'PT-%' OR s.token_out_symbol LIKE 'PT-%'
+           ORDER BY t.timestamp_unix, s.id"""):
+        if not given_qty or not got_qty:
+            continue
+        value = None
+        if given in STABLES:
+            value = given_qty
+        elif given.startswith("PT-"):
+            mat = pt_maturity(given)
+            qty, cost = book.get(given, [0.0, 0.0])
+            if mat and day >= mat[1].isoformat():
+                value = given_qty
+            elif qty > 0:
+                value = given_qty * cost / qty
+            if qty > 0:  # sortie au coût moyen
+                out = min(given_qty, qty)
+                book[given] = [qty - out, cost * (qty - out) / qty]
+        if got.startswith("PT-"):
+            qty, cost = book.get(got, [0.0, 0.0])
+            # Valeur donnée inconnue (jeton volatil) : on suppose le pair, comme avant
+            book[got] = [qty + got_qty, cost + (value if value is not None else got_qty)]
+    return {k: (q, c) for k, (q, c) in book.items() if q > 0}
+
+
 # ─── Vérification (bouton) ──────────────────────────────────────────────────
 
 @retry(stop=stop_after_attempt(3), wait=wait_exponential(multiplier=1, min=2, max=10))
@@ -207,6 +243,7 @@ def summarize(conn: sqlite3.Connection) -> dict[str, Any] | None:
 
     # ── Échéances PT (Pendle)
     today = datetime.now(timezone.utc).date()
+    basis = pt_cost_basis(conn)
     pts = []
     for _, chain, protocol, _, asset, qty, px, value in rows:
         mat = pt_maturity(asset)
@@ -214,13 +251,23 @@ def summarize(conn: sqlite3.Connection) -> dict[str, Any] | None:
             continue
         underlying, maturity = mat
         days = (maturity - today).days
+        usd_pt = "USD" in underlying.upper()
+        b_qty, b_cost = basis.get(asset, (0.0, 0.0))
+        cost_price = b_cost / b_qty if b_qty else None
+        cost = qty * cost_price if cost_price else None
+        at_maturity = qty if usd_pt else None
         pts.append({
             "asset": asset, "underlying": underlying, "chain": chain, "protocol": protocol,
             "maturity": maturity.isoformat(), "days_left": days, "quantity": qty,
             "price": px, "value_usd": value,
             # Hypothèse affichée : 1 PT = 1 $ à l'échéance (sous-jacent dollar)
-            "value_at_maturity": qty if "USD" in underlying.upper() else None,
-            "implied_apy": (1 / px) ** (365 / days) - 1 if px and days > 0 and "USD" in underlying.upper() else None,
+            "value_at_maturity": at_maturity,
+            "implied_apy": (1 / px) ** (365 / days) - 1 if px and days > 0 and usd_pt else None,
+            # Gains mesurés depuis le prix payé, pas depuis le cours du jour
+            "cost_price": cost_price,
+            "cost_usd": cost,
+            "gain_at_maturity": at_maturity - cost if at_maturity is not None and cost is not None else None,
+            "gain_now": value - cost if value is not None and cost is not None else None,
         })
     pts.sort(key=lambda x: x["maturity"])
 

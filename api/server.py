@@ -13,10 +13,10 @@ Endpoints :
   GET /portfolio/history  → valeur nette par poche à chaque photo (+ taux €)
   PATCH /portfolio/hidden → masquer / réafficher une poche
   GET /stats/eur-short    → short EUR sur Aave Gnosis : point mort, P&L, rendement
-  POST /stats/eur-short/refresh → nouvelle photo (Zerion, Mempool) + cours, puis recalcul
   GET /stats/eur-short/history → P&L du short EUR depuis le début (indices on-chain)
   GET /stats/risk         → prix de liquidation, variation 24 h, échéances PT
-  POST /stats/risk/check  → vérification sans Zerion (on-chain + Binance), puis recalcul
+  POST /refresh           → bouton « Actualiser » : synchro en tâche de fond (auto | quick | full)
+  GET /refresh/status     → avancement de la synchro, fraîcheur des données, taux USD→EUR
 """
 
 import os
@@ -31,13 +31,16 @@ from pydantic import BaseModel
 from dotenv import load_dotenv
 
 from ingestion.aave import eur_short
-from ingestion.portfolio import fetch_portfolio, invested, risk
+from ingestion.portfolio import invested, risk
+from api import refresh
 
 load_dotenv()
 
 DB_PATH = Path(os.getenv("CRYPTO_DB_PATH", "./data/crypto.db"))
 # Versements hors base à côté de la base servie : data/ en vrai, demo/ pour la démo
 MANUAL_DEPOSITS = DB_PATH.parent / "manual_deposits.json"
+# Base de démo : jamais de synchro réelle, même si le frontend le demandait
+DEMO_DB = DB_PATH.name == "demo.db"
 
 app = FastAPI(title="crypto-tracker API", version="1.0")
 
@@ -543,18 +546,6 @@ def get_eur_short():
         return eur_short.summarize(conn)
 
 
-@app.post("/stats/eur-short/refresh")
-def refresh_eur_short():
-    """Bouton « Rafraîchir » de la page : appelle Zerion, Mempool, Frankfurter et le RPC Gnosis."""
-    with get_db() as conn:
-        try:
-            fetch_portfolio.run(conn)
-            eur_short.run(conn)
-        except Exception as e:
-            raise HTTPException(status_code=502, detail=f"rafraîchissement en échec : {e}")
-        return eur_short.summarize(conn)
-
-
 @app.get("/stats/eur-short/history")
 def get_eur_short_history():
     with get_db() as conn:
@@ -581,15 +572,22 @@ def get_risk():
         return risk.summarize(conn)
 
 
-@app.post("/stats/risk/check")
-def check_risk():
-    """Bouton « Vérifier » : RPC Ethereum/Gnosis, Binance (public), Frankfurter. Pas de Zerion."""
+@app.post("/refresh")
+def start_refresh(scope: str = Query("auto", pattern="^(auto|quick|full)$")):
+    """Bouton « Actualiser » de l'en-tête : synchro en tâche de fond (voir api/refresh.py)."""
+    if DEMO_DB:
+        raise HTTPException(status_code=403, detail="base de démo : pas de synchro")
+    started = refresh.start(DB_PATH, scope)
+    if started is None:
+        raise HTTPException(status_code=409, detail="une synchro tourne déjà")
     with get_db() as conn:
-        try:
-            risk.check(conn)
-        except Exception as e:
-            raise HTTPException(status_code=502, detail=f"vérification en échec : {e}")
-        return risk.summarize(conn)
+        return refresh.status(conn)
+
+
+@app.get("/refresh/status")
+def refresh_status():
+    with get_db() as conn:
+        return refresh.status(conn)
 
 
 @app.get("/contracts")

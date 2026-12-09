@@ -1,5 +1,6 @@
 import sqlite3
 from datetime import date
+from pathlib import Path
 
 import pytest
 
@@ -38,6 +39,9 @@ def conn(monkeypatch: pytest.MonkeyPatch) -> sqlite3.Connection:
             position_type TEXT, asset TEXT, quantity REAL, price_usd REAL, value_usd REAL);
         CREATE TABLE lending_health(snapshot_at TEXT, wallet_address TEXT, protocol TEXT, chain TEXT,
             collateral_usd REAL, debt_usd REAL, health_factor REAL);
+        CREATE TABLE transactions(id INTEGER PRIMARY KEY, timestamp_utc TEXT, timestamp_unix INTEGER);
+        CREATE TABLE swaps(id INTEGER PRIMARY KEY, tx_id INTEGER, token_in_symbol TEXT, amount_in_decimal REAL,
+            token_out_symbol TEXT, amount_out_decimal REAL);
     """)
     snap = "2026-12-04T00:00:00+00:00"
     c.executemany("INSERT INTO portfolio_positions VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)", [
@@ -63,3 +67,25 @@ def test_summarize_liquidation_and_day_change(conn: sqlite3.Connection) -> None:
     # Le faux TAO (0 $ chez Zerion) n'hérite pas du cours Binance du vrai
     assert [r["asset"] for r in s["day_change"]["rows"]] == ["WBTC"]
     assert s["day_change"]["total_usd"] == pytest.approx(0.2 * -5_000)
+
+
+def _swap(c: sqlite3.Connection, ts: str, given: str, given_qty: float, got: str, got_qty: float) -> None:
+    tx = c.execute("""INSERT INTO transactions(tx_hash, source, chain, timestamp_unix, timestamp_utc, tx_type)
+                      VALUES (?, 'ethereum', 'ethereum', strftime('%s', ?), ?, 'swap')""",
+                   (f"0x{ts}{given}", ts, ts)).lastrowid
+    c.execute("""INSERT INTO swaps(tx_id, token_in_symbol, amount_in_decimal, token_out_symbol, amount_out_decimal)
+                 VALUES (?, ?, ?, ?, ?)""", (tx, given, given_qty, got, got_qty))
+
+
+def test_pt_cost_basis_uses_the_price_paid() -> None:
+    c = sqlite3.connect(":memory:")
+    c.executescript((Path(__file__).parent.parent / "db" / "schema.sql").read_text())
+    _swap(c, "2026-01-10T00:00:00+00:00", "USDC", 900.0, "PT-aUSD-1JUN2026", 1000.0)          # 0,90 payé
+    _swap(c, "2026-06-05T00:00:00+00:00", "PT-aUSD-1JUN2026", 1000.0, "PT-bUSD-1DEC2026", 1050.0)  # échu : 1 $
+    _swap(c, "2026-03-01T00:00:00+00:00", "USDC", 500.0, "PT-cUSD-1MAR2027", 500.0)
+    _swap(c, "2026-04-01T00:00:00+00:00", "PT-cUSD-1MAR2027", 500.0, "PT-bUSD-1DEC2026", 520.0)  # roll anticipé : coût gardé
+    basis = risk.pt_cost_basis(c)
+    assert "PT-aUSD-1JUN2026" not in basis and "PT-cUSD-1MAR2027" not in basis  # sortis
+    qty, cost = basis["PT-bUSD-1DEC2026"]
+    assert qty == 1570.0
+    assert cost == 1000.0 + 500.0  # 1000 PT échus au pair + 500 $ reportés

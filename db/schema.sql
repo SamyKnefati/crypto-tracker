@@ -258,3 +258,16 @@ CREATE TABLE IF NOT EXISTS wallets (
     active          INTEGER DEFAULT 1,
     UNIQUE(address, chain)
 );
+
+-- ─────────────────────────────────────────
+-- PASSAGES DE SYNCHRO (sync.py ou bouton « Actualiser »)
+-- sync_state ne bouge qu'avec de nouvelles transactions : cette table dit quand on a vraiment synchronisé.
+-- ─────────────────────────────────────────
+CREATE TABLE IF NOT EXISTS sync_runs (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    scope           TEXT NOT NULL,      -- 'full' (toutes les étapes) | 'quick' (positions et cours)
+    started_at      TEXT NOT NULL,      -- ISO UTC
+    finished_at     TEXT NOT NULL,
+    failed          TEXT,               -- JSON [[étape, raison], …] ; NULL si tout est passé
+    UNIQUE(scope, started_at)
+);
