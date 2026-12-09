@@ -1263,7 +1263,7 @@ function InvestedHistory() {
   const pts = h.points.map(p => ({ ...p, t: Date.parse(p.date) }));
   const real = h.real.map(r => ({ ...r, t: Date.parse(r.date) }));
   const realByDate = Object.fromEntries(h.real.map(r => [r.date, r.value]));
-  const H = 320, M = { top: 16, right: 84, bottom: 28, left: 64 };
+  const H = 320, M = { top: 16, right: 112, bottom: 28, left: 64 };  // right : « Deposited 43 k€ » en anglais
   const innerW = Math.max(width - M.left - M.right, 100), innerH = H - M.top - M.bottom;
   const t0 = pts[0].t, t1 = pts[pts.length - 1].t;
   const all = pts.flatMap(p => [p.invested, p.btc, p.sp500]).concat(real.map(r => r.value)).filter(v => v != null);

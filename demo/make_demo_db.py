@@ -10,10 +10,16 @@ Base de démonstration : un investisseur fictif, des cours réels.
 - Tout le reste est inventé, de façon déterministe (graine fixe) : adresses, versements,
   achats, positions, photos du patrimoine, prix du sDAI et indice de dette EURe (courbes lisses).
 
-Le scénario active chaque onglet : achats BTC mensuels sur Binance (2022 → mi-2025), puis via
-Monerium + Symbiosis (BTC natif, et une fois du WBTC sur Ethereum), un achat de WBTC déposé sur
-Aave avec un emprunt USDC placé en PT Pendle, un short EUR sur Aave Gnosis, des transactions
-à annoter.
+Le scénario raconte une histoire et active chaque onglet :
+- 2021 : premiers achats sur Binance, dont un gros au sommet de novembre ;
+- 2022-2025 : achat mensuel, renforcé pendant les krachs (juin et novembre 2022) ;
+- 2025-2026 : passage on-chain, virements Monerium + bridge Symbiosis (BTC natif, une fois WBTC) ;
+- février 2026 : WBTC déposé sur Aave Ethereum, emprunt USDC placé en PT Pendle ; la chute du BTC
+  de fin 2026 ramène la santé du prêt vers 1,3 (orange) ;
+- juillet 2026 : un second PT acheté au-dessus de son cours actuel (perte latente, gain à l'échéance) ;
+- short EUR sur Aave Gnosis depuis février 2025 ;
+- pièges : jeton de spam, tentative d'empoisonnement d'adresse, transactions à annoter.
+Notes en anglais : la démo sert la page publique.
 
 Usage :
     .venv/bin/python demo/make_demo_db.py export-market   # une fois, depuis data/crypto.db
@@ -46,6 +52,8 @@ PARASWAP_V6 = "0x6a000f20005980200259b80c5102003040001068"
 PENDLE_ROUTER = "0x888888888889758f76e7103c6cbf23abbf58f946"
 SDAI = "0xaf204776c7245bf4147c2612bf6e5972ee483701"
 EURE_V1 = "0xcb444e90d8198415266c6a2724b7900fb12fc56e"
+PT2_QTY = round(700 / 0.95, 2)
+POISON = "0x" + "d3e0" + "9f" * 16 + "d3e0"  # mêmes premiers et derniers caractères que ME
 SELECTOR = {"supply": "617ba037", "borrow": "a415bcad"}
 FRANKFURTER = "https://api.frankfurter.dev/v1/{start}..{end}?from=USD&to=EUR"
 TODAY = date(2026, 12, 6)
@@ -143,10 +151,15 @@ class Builder:
         ])
 
     def binance_era(self) -> None:
-        """Un virement et un achat de BTC par mois, de mars 2022 à juin 2025."""
-        day = date(2022, 3, 15)
+        """Deux achats en 2021 (dont le sommet de novembre), puis un par mois de janvier 2022 à juin 2025,
+        et deux achats renforcés pendant les krachs de 2022."""
+        plan = [(date(2021, 4, 14), 1000.0), (date(2021, 11, 9), 1500.0)]
+        day = date(2022, 1, 15)
         while day <= date(2025, 6, 15):
-            amount = float(self.rng.choice([150, 200, 250, 300, 400]))
+            plan.append((day, float(self.rng.choice([150, 200, 250, 300, 400]))))
+            day = (day.replace(day=1) + timedelta(days=32)).replace(day=15)
+        plan += [(date(2022, 6, 18), 1000.0), (date(2022, 11, 10), 800.0)]  # Celsius/3AC, FTX
+        for day, amount in sorted(plan):
             net = amount - 1  # frais de dépôt
             t = self.at(day, 9)
             self.c.execute("INSERT INTO binance_ledger(timestamp_utc, timestamp_unix, account, operation, asset, amount) "
@@ -158,14 +171,13 @@ class Builder:
             self.c.execute("INSERT INTO binance_trades(tx_id, pair, base_asset, quote_asset, side, price, qty, quote_qty, "
                            "commission, commission_asset, is_maker) VALUES (?, 'BTCEUR', 'BTC', 'EUR', 'BUY', ?, ?, ?, ?, 'BTC', 0)",
                            (tid, price, qty, qty * price, qty * 0.001))
-            day = (day.replace(day=1) + timedelta(days=32)).replace(day=15)
         # Tout le BTC acheté sur Binance est retiré vers le wallet Bitcoin
         total = sum(r[0] for r in self.c.execute("SELECT qty FROM binance_trades"))
         self.tx(self.at(date(2025, 6, 20), 12), "bitcoin", "in", "BTC", round(total - 0.00002, 8),
-                frm="bc1qbinance", note="Retrait de Binance vers le wallet Bitcoin")
+                frm="bc1qbinance", note="Binance withdrawal to my Bitcoin wallet")
 
     def monerium_mint(self, day: date, amount: float, chain: str = "gnosis", hour: int = 8) -> None:
-        self.tx(self.at(day, hour), chain, "in", "EURe", amount, frm=ZERO, note="Virement Monerium")
+        self.tx(self.at(day, hour), chain, "in", "EURe", amount, frm=ZERO, note="Monerium bank transfer")
 
     def symbiosis_era(self) -> None:
         """Virement Monerium sur Gnosis puis achat de BTC via Symbiosis, chaque mois.
@@ -185,22 +197,29 @@ class Builder:
             day = (day.replace(day=1) + timedelta(days=32)).replace(day=10)
 
     def aave_ethereum(self) -> dict[str, float]:
-        """6 000 € → WBTC déposé sur Aave, emprunt de 1 500 USDC placé en PT Pendle (santé ≈ 2)."""
+        """6 000 € → WBTC déposé sur Aave, emprunt de 2 200 USDC placé en deux PT Pendle.
+        Santé ≈ 2,4 en octobre 2026, ≈ 1,3 après la chute du BTC de décembre."""
         day = date(2026, 2, 2)
         self.monerium_mint(day, 6000.0, chain="ethereum")
         awbtc = round(6000 * 0.997 / self.m.btc_eur(day), 8)
         sid = self.tx(self.at(day, 11), "ethereum", "out", "EURe", 6000.0, to=PARASWAP_V6, tx_type="swap",
-                      note="Achat de WBTC déposé directement sur Aave")
+                      note="WBTC bought and supplied to Aave in one go")
         self.c.execute("INSERT INTO swaps(tx_id, token_in_symbol, amount_in_decimal, token_out_symbol, amount_out_decimal, "
                        "rate, router_address, router_label) VALUES (?, 'EURe', 6000, 'aEthWBTC', ?, ?, ?, 'Paraswap Augustus V6')",
                        (sid, awbtc, awbtc / 6000, PARASWAP_V6))
-        self.tx(self.at(day, 12), "ethereum", "in", "USDC", 1500.0, frm=AAVE_ETHEREUM, tx_type="contract_interaction",
-                note="Emprunt Aave V3 Ethereum : 1 500 USDC contre le WBTC")
+        self.tx(self.at(day, 12), "ethereum", "in", "USDC", 2200.0, frm=AAVE_ETHEREUM, tx_type="contract_interaction",
+                note="Aave V3 Ethereum borrow: 2,200 USDC against the WBTC")
         sid = self.tx(self.at(day + timedelta(days=1), 10), "ethereum", "out", "USDC", 1500.0, to=PENDLE_ROUTER,
-                      tx_type="swap", note="USDC empruntés placés en PT Pendle")
+                      tx_type="swap", note="Borrowed USDC into a Pendle PT")
         self.c.execute("INSERT INTO swaps(tx_id, token_in_symbol, amount_in_decimal, token_out_symbol, amount_out_decimal, "
                        "rate, router_address, router_label) VALUES (?, 'USDC', 1500, 'PT-USDe-26MAR2027', 1605, 1.07, ?, 'Pendle Router')",
                        (sid, PENDLE_ROUTER))
+        # Le reste, plus tard, dans un PT acheté plus cher qu'il ne vaut aujourd'hui
+        sid = self.tx(self.at(date(2026, 7, 15), 10), "ethereum", "out", "USDC", 700.0, to=PENDLE_ROUTER,
+                      tx_type="swap", note="Second PT, bought at 0.95")
+        self.c.execute("INSERT INTO swaps(tx_id, token_in_symbol, amount_in_decimal, token_out_symbol, amount_out_decimal, "
+                       "rate, router_address, router_label) VALUES (?, 'USDC', 700, 'PT-sUSDe-27MAY2027', ?, ?, ?, 'Pendle Router')",
+                       (sid, PT2_QTY, PT2_QTY / 700, PENDLE_ROUTER))
         return {"awbtc": awbtc}
 
     def eur_short(self) -> dict[str, float]:
@@ -231,8 +250,14 @@ class Builder:
 
     def to_annotate(self) -> None:
         for day, to, note in [(date(2024, 3, 2), "0x" + "7a" * 20, None), (date(2024, 3, 2), "0x" + "7a" * 20, None),
-                              (date(2025, 9, 14), "0x" + "51" * 20, None), (date(2023, 6, 1), ME, "Annulation de tx (0 ETH à soi-même)")]:
+                              (date(2025, 9, 14), "0x" + "51" * 20, None), (date(2023, 6, 1), ME, "Cancelled tx (0 ETH to self)")]:
             self.tx(self.at(day, 18), "polygon", "out", "MATIC", 0.0, to=to, tx_type="contract_interaction", note=note)
+        # Empoisonnement d'adresse : 0 USDC « envoyé » par un sosie de ME, pour polluer l'historique
+        self.tx(self.at(date(2026, 2, 2), 12, 4), "ethereum", "in", "USDC", 0.0, frm=POISON,
+                note="Address poisoning: lookalike of my own address, never send to it")
+        # Jeton de spam reçu sans rien demander (le même que la position TAO sans prix)
+        self.tx(self.at(date(2025, 11, 3), 4), "polygon", "in", "TAO", 315.0, frm="0x" + "5b" * 20,
+                note="Spam airdrop, copies a real ticker")
 
     def snapshots(self, aave: dict[str, float], short: dict[str, float]) -> None:
         btc_in = self.c.execute("SELECT timestamp_unix, value_decimal FROM transactions WHERE source = 'bitcoin' AND direction = 'in'").fetchall()
@@ -247,7 +272,7 @@ class Builder:
             debt_eure = short["borrowed"] * debt_idx / (1.03 * 1.046 ** (31 / 365.25))
             btc_wallet = sum(v for t, v in btc_in if t <= ts)
             wbtc = sum(v for t, v in wbtc_in if t <= ts)
-            usdc_debt = 1500 * (1 + 0.055 * (day - date(2026, 2, 2)).days / 365.25)
+            usdc_debt = 2200 * (1 + 0.055 * (day - date(2026, 2, 2)).days / 365.25)
             pos = [
                 ("bitcoin", None, "wallet", "BTC", btc_wallet, btc_usd, "mempool", f"bitcoin:{ME_BTC}"),
                 ("ethereum", None, "wallet", "WBTC", wbtc, btc_usd, "zerion", "eth-wbtc"),
@@ -255,6 +280,7 @@ class Builder:
                 ("ethereum", "Aave V3", "deposit", "WBTC", aave["awbtc"], btc_usd, "zerion", "aave-eth-wbtc"),
                 ("ethereum", "Aave V3", "loan", "USDC", usdc_debt, 1.0, "zerion", "aave-eth-usdc"),
                 ("ethereum", "Pendle", "deposit", "PT-USDe-26MAR2027", 1605, 0.955 + 0.003 * i, "zerion", "pendle-pt"),
+                ("ethereum", "Pendle", "deposit", "PT-sUSDe-27MAY2027", PT2_QTY, 0.93 - 0.009 * i, "zerion", "pendle-pt2"),
                 ("gnosis", "Aave V3", "deposit", "sDAI", short["sdai"], sdai_px, "zerion", "aave-gno-sdai"),
                 ("gnosis", "Aave V3", "loan", "EURe", debt_eure, usd, "zerion", "aave-gno-eure"),
                 ("gnosis", None, "wallet", "XDAI", 3.2, 1.0, "zerion", "gno-xdai"),
@@ -291,7 +317,7 @@ def build() -> None:
         b.to_annotate()
         b.snapshots(aave, short)
     (DEMO / "manual_deposits.json").write_text(json.dumps(
-        [{"date": "2021-11-10", "amount_eur": 250, "label": "Premiers achats sur un autre exchange (fictif)"}],
+        [{"date": "2021-11-10", "amount_eur": 250, "label": "First buys on another exchange (fictional)"}],
         ensure_ascii=False, indent=1))
     print(f"base de démo : {OUT_DB}")
 

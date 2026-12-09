@@ -6,7 +6,7 @@ It covers Binance, Ethereum, Polygon, Gnosis Chain, BNB Chain and Bitcoin, with 
 
 ![Overview tab, demo data](docs/screenshots/overview.png)
 
-> Screenshots use the bundled **demo database**: a fictional investor on real market prices. The UI is in English, with a French switch in the header (or `?lang=fr` in the URL).
+> Screenshots use the bundled **demo database**: a fictional investor on real market prices, who bought the 2021 top, kept buying through the 2022 crashes, moved on-chain in 2025, and now watches an Aave loan at 1.3 health after the late-2026 BTC drop, with one Pendle PT bought above today's price. The UI is in English, with a French switch in the header (or `?lang=fr` in the URL).
 
 ## What it does
 
